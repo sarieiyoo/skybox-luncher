@@ -4,13 +4,21 @@ package com.example.skyboxlauncher;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
+
 import org.json.JSONObject;
+
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 
 import rikka.shizuku.Shizuku;
 
@@ -18,24 +26,34 @@ public class MainActivity extends Activity {
 
     private static final int REQUEST_PERMISSION = 1001;
     private static final int EXPORT_CODE = 220;
+    private static final int IMPORT_CODE = 221;
 
     private static final int[] PICK_CODES = {
         101, 102, 103, 104, 105, 106
     };
 
-    private static final String[] FACES = {
+    private static final String[] FACE_KEYS = {
+        "right", "left", "top",
+        "bottom", "front", "back"
+    };
+
+    private static final String[] FACE_NAMES = {
         "Right (+X)", "Left (-X)", "Top (+Y)",
         "Bottom (-Y)", "Front (+Z)", "Back (-Z)"
     };
 
     private final Uri[] selected = new Uri[6];
+
     private TextView[] labels = new TextView[6];
+    private ImageView[] previews = new ImageView[6];
+
     private TextView shizukuStatus;
     private TextView robloxStatus;
+
     private EditText flagsEditor;
 
-    private final Shizuku.OnRequestPermissionResultListener permissionListener =
-        (requestCode, grantResult) -> {
+    private final Shizuku.OnRequestPermissionResultListener
+        permissionListener = (requestCode, grantResult) -> {
             if (requestCode == REQUEST_PERMISSION) {
                 updateShizukuStatus();
             }
@@ -67,7 +85,9 @@ public class MainActivity extends Activity {
 
         Button permissionButton = new Button(this);
         permissionButton.setText("Shizuku権限を確認");
-        permissionButton.setOnClickListener(v -> requestShizukuPermission());
+        permissionButton.setOnClickListener(
+            v -> requestShizukuPermission()
+        );
         page.addView(permissionButton);
 
         robloxStatus = new TextView(this);
@@ -78,7 +98,9 @@ public class MainActivity extends Activity {
 
         Button checkRoblox = new Button(this);
         checkRoblox.setText("Robloxのインストール確認");
-        checkRoblox.setOnClickListener(v -> checkRobloxInstallation());
+        checkRoblox.setOnClickListener(
+            v -> checkRobloxInstallation()
+        );
         page.addView(checkRoblox);
 
         TextView section = new TextView(this);
@@ -90,14 +112,24 @@ public class MainActivity extends Activity {
 
         for (int i = 0; i < 6; i++) {
             final int index = i;
+
             LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(0, 12, 0, 12);
 
             TextView name = new TextView(this);
-            name.setText(FACES[i]);
-            name.setTextColor(0xFFE6EAF2);
-            row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+            name.setText(FACE_NAMES[i]);
+            name.setTextColor(0xFFFFFFFF);
+            name.setTextSize(16);
+            row.addView(name);
+
+            previews[i] = new ImageView(this);
+            previews[i].setAdjustViewBounds(true);
+            previews[i].setScaleType(ImageView.ScaleType.CENTER_CROP);
+            previews[i].setVisibility(View.GONE);
+
+            row.addView(previews[i],
+                new LinearLayout.LayoutParams(-1, 180));
 
             labels[i] = new TextView(this);
             labels[i].setText("未選択");
@@ -110,6 +142,11 @@ public class MainActivity extends Activity {
             row.addView(pick);
 
             page.addView(row);
+
+            View divider = new View(this);
+            divider.setBackgroundColor(0xFF344054);
+            page.addView(divider,
+                new LinearLayout.LayoutParams(-1, 2));
         }
 
         TextView flagTitle = new TextView(this);
@@ -133,22 +170,30 @@ public class MainActivity extends Activity {
         export.setOnClickListener(v -> exportJson());
         page.addView(export);
 
+        Button importButton = new Button(this);
+        importButton.setText("JSONを読み込む");
+        importButton.setOnClickListener(v -> importJson());
+        page.addView(importButton);
+
         ScrollView scroll = new ScrollView(this);
         scroll.addView(page);
         setContentView(scroll);
 
         updateShizukuStatus();
         checkRobloxInstallation();
+        restoreSelections();
     }
 
     private void updateShizukuStatus() {
+        if (shizukuStatus == null) return;
+
         if (!Shizuku.pingBinder()) {
             shizukuStatus.setText("Shizuku：未接続");
             return;
         }
 
-        if (Shizuku.checkSelfPermission() ==
-                PackageManager.PERMISSION_GRANTED) {
+        if (Shizuku.checkSelfPermission()
+                == PackageManager.PERMISSION_GRANTED) {
             shizukuStatus.setText("Shizuku：接続済み・許可済み");
         } else {
             shizukuStatus.setText("Shizuku：接続済み・未許可");
@@ -163,8 +208,8 @@ public class MainActivity extends Activity {
             return;
         }
 
-        if (Shizuku.checkSelfPermission() ==
-                PackageManager.PERMISSION_GRANTED) {
+        if (Shizuku.checkSelfPermission()
+                == PackageManager.PERMISSION_GRANTED) {
             updateShizukuStatus();
             return;
         }
@@ -189,64 +234,63 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("image/*");
+
         startActivityForResult(intent, PICK_CODES[index]);
     }
 
-    @Override
-    protected void onActivityResult(
-        int requestCode, int resultCode, Intent data) {
+    private void updateImage(int index) {
+        if (selected[index] == null) return;
 
-        super.onActivityResult(requestCode, resultCode, data);
+        labels[index].setText("選択済み");
+        previews[index].setVisibility(View.VISIBLE);
 
-        if (resultCode != RESULT_OK || data == null ||
-                data.getData() == null) return;
+        try {
+            InputStream input = getContentResolver()
+                .openInputStream(selected[index]);
 
-        if (requestCode == EXPORT_CODE) {
-            try {
-                JSONObject root = new JSONObject();
-                JSONObject faces = new JSONObject();
+            Bitmap bitmap = BitmapFactory.decodeStream(input);
 
-                for (int i = 0; i < FACES.length; i++) {
-                    faces.put(FACES[i],
-                        selected[i] == null
-                        ? JSONObject.NULL
-                        : selected[i].toString());
-                }
+            if (input != null) input.close();
 
-                root.put("skyboxFaces", faces);
-                root.put("fastFlagsWorkspace",
-                    new JSONObject(flagsEditor.getText().toString()));
+            previews[index].setImageBitmap(bitmap);
 
-                try (OutputStream out =
-                    getContentResolver().openOutputStream(data.getData());
-                     OutputStreamWriter writer =
-                    new OutputStreamWriter(out, "UTF-8")) {
+        } catch (Exception e) {
+            labels[index].setText("画像を読み込めません");
+        }
+    }
 
-                    writer.write(root.toString(2));
-                }
+    private void saveSelections() {
+        android.content.SharedPreferences prefs =
+            getSharedPreferences("skybox", MODE_PRIVATE);
 
-                Toast.makeText(this, "JSONを書き出しました",
-                    Toast.LENGTH_LONG).show();
+        android.content.SharedPreferences.Editor editor =
+            prefs.edit();
 
-            } catch (Exception e) {
-                Toast.makeText(this, "JSONエラー: " + e.getMessage(),
-                    Toast.LENGTH_LONG).show();
-            }
-            return;
+        for (int i = 0; i < 6; i++) {
+            editor.putString(
+                FACE_KEYS[i],
+                selected[i] == null
+                    ? null
+                    : selected[i].toString()
+            );
         }
 
-        for (int i = 0; i < PICK_CODES.length; i++) {
-            if (requestCode == PICK_CODES[i]) {
-                selected[i] = data.getData();
+        editor.apply();
+    }
+
+    private void restoreSelections() {
+        android.content.SharedPreferences prefs =
+            getSharedPreferences("skybox", MODE_PRIVATE);
+
+        for (int i = 0; i < 6; i++) {
+            String value = prefs.getString(FACE_KEYS[i], null);
+
+            if (value != null) {
+                selected[i] = Uri.parse(value);
 
                 try {
-                    getContentResolver().takePersistableUriPermission(
-                        selected[i],
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    updateImage(i);
                 } catch (Exception ignored) {}
-
-                labels[i].setText("選択済み");
-                break;
             }
         }
     }
@@ -255,13 +299,189 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, "skybox-settings.json");
+        intent.putExtra(
+            Intent.EXTRA_TITLE,
+            "skybox-settings.json"
+        );
+
         startActivityForResult(intent, EXPORT_CODE);
+    }
+
+    private void importJson() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+
+        startActivityForResult(intent, IMPORT_CODE);
+    }
+
+    private void writeJson(Uri destination) {
+        try {
+            JSONObject root = new JSONObject();
+            JSONObject faces = new JSONObject();
+
+            root.put("version", 1);
+
+            for (int i = 0; i < 6; i++) {
+                faces.put(
+                    FACE_KEYS[i],
+                    selected[i] == null
+                        ? JSONObject.NULL
+                        : selected[i].toString()
+                );
+            }
+
+            root.put("faces", faces);
+
+            root.put(
+                "fastFlagsWorkspace",
+                new JSONObject(flagsEditor.getText().toString())
+            );
+
+            OutputStream out =
+                getContentResolver().openOutputStream(destination);
+
+            if (out == null) {
+                throw new Exception("ファイルを開けません");
+            }
+
+            OutputStreamWriter writer =
+                new OutputStreamWriter(out, "UTF-8");
+
+            writer.write(root.toString(2));
+            writer.close();
+
+            Toast.makeText(this,
+                "JSONを書き出しました",
+                Toast.LENGTH_LONG).show();
+
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "JSONエラー: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void readJson(Uri source) {
+        try {
+            InputStream input =
+                getContentResolver().openInputStream(source);
+
+            if (input == null) {
+                throw new Exception("ファイルを開けません");
+            }
+
+            BufferedReader reader = new BufferedReader(
+                new InputStreamReader(input, "UTF-8")
+            );
+
+            StringBuilder content = new StringBuilder();
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+                content.append(line);
+            }
+
+            reader.close();
+
+            JSONObject root =
+                new JSONObject(content.toString());
+
+            if (root.getInt("version") != 1) {
+                throw new Exception("対応していないJSONバージョンです");
+            }
+
+            JSONObject faces = root.getJSONObject("faces");
+
+            for (int i = 0; i < 6; i++) {
+                if (faces.isNull(FACE_KEYS[i])) {
+                    selected[i] = null;
+                    labels[i].setText("未選択");
+                    previews[i].setVisibility(View.GONE);
+                } else {
+                    Uri uri = Uri.parse(
+                        faces.getString(FACE_KEYS[i])
+                    );
+
+                    getContentResolver().takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    );
+
+                    selected[i] = uri;
+                    updateImage(i);
+                }
+            }
+
+            saveSelections();
+
+            if (root.has("fastFlagsWorkspace")) {
+                flagsEditor.setText(
+                    root.getJSONObject("fastFlagsWorkspace").toString(2)
+                );
+            }
+
+            Toast.makeText(this,
+                "JSONを読み込みました",
+                Toast.LENGTH_LONG).show();
+
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "読み込みエラー: " + e.getMessage(),
+                Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(
+        int requestCode,
+        int resultCode,
+        Intent data
+    ) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (resultCode != RESULT_OK ||
+                data == null ||
+                data.getData() == null) {
+            return;
+        }
+
+        Uri uri = data.getData();
+
+        if (requestCode == EXPORT_CODE) {
+            writeJson(uri);
+            return;
+        }
+
+        if (requestCode == IMPORT_CODE) {
+            readJson(uri);
+            return;
+        }
+
+        for (int i = 0; i < PICK_CODES.length; i++) {
+            if (requestCode == PICK_CODES[i]) {
+                selected[i] = uri;
+
+                try {
+                    getContentResolver().takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    );
+                } catch (Exception ignored) {}
+
+                updateImage(i);
+                saveSelections();
+                break;
+            }
+        }
     }
 
     @Override
     protected void onDestroy() {
-        Shizuku.removeRequestPermissionResultListener(permissionListener);
+        Shizuku.removeRequestPermissionResultListener(
+            permissionListener
+        );
+
         super.onDestroy();
     }
 }
