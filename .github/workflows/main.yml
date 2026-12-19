@@ -1,35 +1,46 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <queries>
-        <package android:name="com.roblox.client" />
-    </queries>
+name: Build Android APK
 
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
 
-    <application
-        android:allowBackup="false"
-        android:label="Skybox Launcher"
-        android:theme="@android:style/Theme.Material.NoActionBar"
-        android:usesCleartextTraffic="false">
+jobs:
+  build:
+    runs-on: ubuntu-latest
 
-        <activity
-            android:name=".MainActivity"
-            android:exported="true">
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-        </activity>
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:multiprocess="false"
-            android:enabled="true"
-            android:exported="true"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+      - name: Show AndroidManifest.xml
+        run: |
+          echo "===== AndroidManifest.xml ====="
+          cat -n app/src/main/AndroidManifest.xml
 
-    </application>
-</manifest>
+      - name: Validate XML
+        run: |
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('app/src/main/AndroidManifest.xml'); print('XML OK')"
+
+      - name: Build APK
+        run: gradle assembleDebug --stacktrace --info
+
+      - name: Upload APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyboxLauncher-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
