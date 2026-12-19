@@ -3,20 +3,25 @@ package com.example.skyboxlauncher;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.*;
+import org.json.JSONObject;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import org.json.JSONObject;
 
 import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
 
     private static final int REQUEST_PERMISSION = 1001;
-    private static final int[] PICK_CODES = {101,102,103,104,105,106};
+    private static final int EXPORT_CODE = 220;
+
+    private static final int[] PICK_CODES = {
+        101, 102, 103, 104, 105, 106
+    };
 
     private static final String[] FACES = {
         "Right (+X)", "Left (-X)", "Top (+Y)",
@@ -25,20 +30,14 @@ public class MainActivity extends Activity {
 
     private final Uri[] selected = new Uri[6];
     private TextView[] labels = new TextView[6];
-    private TextView status;
+    private TextView shizukuStatus;
+    private TextView robloxStatus;
     private EditText flagsEditor;
 
     private final Shizuku.OnRequestPermissionResultListener permissionListener =
         (requestCode, grantResult) -> {
             if (requestCode == REQUEST_PERMISSION) {
-                updateStatus();
-                Toast.makeText(
-                    this,
-                    grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED
-                        ? "Shizuku権限を取得しました"
-                        : "Shizuku権限が許可されませんでした",
-                    Toast.LENGTH_LONG
-                ).show();
+                updateShizukuStatus();
             }
         };
 
@@ -60,40 +59,33 @@ public class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         page.addView(title);
 
-        TextView shizukuTitle = new TextView(this);
-        shizukuTitle.setText("Shizuku接続");
-        shizukuTitle.setTextColor(0xFFFFFFFF);
-        shizukuTitle.setTextSize(19);
-        shizukuTitle.setPadding(0, 24, 0, 8);
-        page.addView(shizukuTitle);
+        shizukuStatus = new TextView(this);
+        shizukuStatus.setTextColor(0xFFFFFFFF);
+        shizukuStatus.setTextSize(16);
+        shizukuStatus.setPadding(0, 20, 0, 8);
+        page.addView(shizukuStatus);
 
-        status = new TextView(this);
-        status.setTextColor(0xFFFFD27A);
-        status.setTextSize(15);
-        page.addView(status);
+        Button permissionButton = new Button(this);
+        permissionButton.setText("Shizuku権限を確認");
+        permissionButton.setOnClickListener(v -> requestShizukuPermission());
+        page.addView(permissionButton);
 
-        Button check = new Button(this);
-        check.setText("接続状態を確認");
-        check.setOnClickListener(v -> updateStatus());
-        page.addView(check);
+        robloxStatus = new TextView(this);
+        robloxStatus.setTextColor(0xFFFFFFFF);
+        robloxStatus.setTextSize(16);
+        robloxStatus.setPadding(0, 20, 0, 8);
+        page.addView(robloxStatus);
 
-        Button permission = new Button(this);
-        permission.setText("Shizuku権限を許可");
-        permission.setOnClickListener(v -> requestShizukuPermission());
-        page.addView(permission);
-
-        TextView note = new TextView(this);
-        note.setText(
-            "※Shizuku接続確認用です。現段階ではRobloxへのSkybox適用は行いません。"
-        );
-        note.setTextColor(0xFFFFD27A);
-        note.setPadding(0, 12, 0, 20);
-        page.addView(note);
+        Button checkRoblox = new Button(this);
+        checkRoblox.setText("Robloxのインストール確認");
+        checkRoblox.setOnClickListener(v -> checkRobloxInstallation());
+        page.addView(checkRoblox);
 
         TextView section = new TextView(this);
         section.setText("Skybox画像（6面）");
         section.setTextColor(0xFFFFFFFF);
         section.setTextSize(18);
+        section.setPadding(0, 24, 0, 12);
         page.addView(section);
 
         for (int i = 0; i < 6; i++) {
@@ -121,17 +113,17 @@ public class MainActivity extends Activity {
         }
 
         TextView flagTitle = new TextView(this);
-        flagTitle.setText("Fast Flags JSON（編集・保管用）");
+        flagTitle.setText("Fast Flags JSON（保管用）");
         flagTitle.setTextColor(0xFFFFFFFF);
         flagTitle.setTextSize(18);
         flagTitle.setPadding(0, 22, 0, 8);
         page.addView(flagTitle);
 
         flagsEditor = new EditText(this);
-        flagsEditor.setText("{\n  \"注意\": \"設定保管用です\"\n}");
+        flagsEditor.setText("{\n  \"注意\": \"設定の保管用です\"\n}");
         flagsEditor.setTextColor(0xFFFFFFFF);
-        flagsEditor.setGravity(Gravity.TOP);
         flagsEditor.setMinLines(5);
+        flagsEditor.setGravity(Gravity.TOP);
         flagsEditor.setBackgroundColor(0xFF202A39);
         page.addView(flagsEditor,
             new LinearLayout.LayoutParams(-1, 220));
@@ -145,51 +137,51 @@ public class MainActivity extends Activity {
         scroll.addView(page);
         setContentView(scroll);
 
-        updateStatus();
+        updateShizukuStatus();
+        checkRobloxInstallation();
     }
 
-    private void updateStatus() {
-        if (status == null) return;
+    private void updateShizukuStatus() {
+        if (!Shizuku.pingBinder()) {
+            shizukuStatus.setText("Shizuku：未接続");
+            return;
+        }
 
-        try {
-            if (!Shizuku.pingBinder()) {
-                status.setText("Shizuku：停止中");
-                return;
-            }
-
-            if (Shizuku.checkSelfPermission() ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                status.setText("Shizuku：接続済み・権限あり");
-            } else {
-                status.setText("Shizuku：接続済み・権限なし");
-            }
-
-        } catch (Exception e) {
-            status.setText("Shizuku状態確認エラー：" + e.getMessage());
+        if (Shizuku.checkSelfPermission() ==
+                PackageManager.PERMISSION_GRANTED) {
+            shizukuStatus.setText("Shizuku：接続済み・許可済み");
+        } else {
+            shizukuStatus.setText("Shizuku：接続済み・未許可");
         }
     }
 
     private void requestShizukuPermission() {
-        try {
-            if (!Shizuku.pingBinder()) {
-                Toast.makeText(this,
-                    "先にShizukuを起動してください",
-                    Toast.LENGTH_LONG).show();
-                return;
-            }
-
-            if (Shizuku.checkSelfPermission() ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                updateStatus();
-                return;
-            }
-
-            Shizuku.requestPermission(REQUEST_PERMISSION);
-
-        } catch (Exception e) {
+        if (!Shizuku.pingBinder()) {
             Toast.makeText(this,
-                "エラー：" + e.getMessage(),
+                "Shizukuを起動してください",
                 Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        if (Shizuku.checkSelfPermission() ==
+                PackageManager.PERMISSION_GRANTED) {
+            updateShizukuStatus();
+            return;
+        }
+
+        Shizuku.requestPermission(REQUEST_PERMISSION);
+    }
+
+    private void checkRobloxInstallation() {
+        String packageName = "com.roblox.client";
+
+        try {
+            getPackageManager().getPackageInfo(packageName, 0);
+            robloxStatus.setText(
+                "Roblox：インストール済み\nPackage: " + packageName
+            );
+        } catch (PackageManager.NameNotFoundException e) {
+            robloxStatus.setText("Roblox：見つかりません");
         }
     }
 
@@ -207,9 +199,9 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (resultCode != RESULT_OK || data == null ||
-            data.getData() == null) return;
+                data.getData() == null) return;
 
-        if (requestCode == 220) {
+        if (requestCode == EXPORT_CODE) {
             try {
                 JSONObject root = new JSONObject();
                 JSONObject faces = new JSONObject();
@@ -217,8 +209,8 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < FACES.length; i++) {
                     faces.put(FACES[i],
                         selected[i] == null
-                            ? JSONObject.NULL
-                            : selected[i].toString());
+                        ? JSONObject.NULL
+                        : selected[i].toString());
                 }
 
                 root.put("skyboxFaces", faces);
@@ -233,13 +225,11 @@ public class MainActivity extends Activity {
                     writer.write(root.toString(2));
                 }
 
-                Toast.makeText(this,
-                    "JSONを書き出しました",
+                Toast.makeText(this, "JSONを書き出しました",
                     Toast.LENGTH_LONG).show();
 
             } catch (Exception e) {
-                Toast.makeText(this,
-                    "JSONエラー：" + e.getMessage(),
+                Toast.makeText(this, "JSONエラー: " + e.getMessage(),
                     Toast.LENGTH_LONG).show();
             }
             return;
@@ -256,10 +246,6 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
 
                 labels[i].setText("選択済み");
-
-                Toast.makeText(this,
-                    FACES[i] + " を選択しました",
-                    Toast.LENGTH_SHORT).show();
                 break;
             }
         }
@@ -269,9 +255,8 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE,
-            "skybox-settings.json");
-        startActivityForResult(intent, 220);
+        intent.putExtra(Intent.EXTRA_TITLE, "skybox-settings.json");
+        startActivityForResult(intent, EXPORT_CODE);
     }
 
     @Override
